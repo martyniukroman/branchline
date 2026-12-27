@@ -1,6 +1,9 @@
 'use strict';
 // Page side of the history window. Ruby pushes state through BL.receive; the page answers with call().
 const BL = (() => {
+  // Must match the release in branchline.rb. After an update SketchUp keeps running the old plugin code
+  // until it is restarted, but opens this new page, and the two may not understand each other.
+  const VERSION = '1.1.2';
   const $ = (id) => document.getElementById(id);
   const COLORS = ['blue', 'red', 'green', 'amber', 'violet', 'teal', 'pink', 'slate'];
   const ICONS = {
@@ -23,6 +26,7 @@ const BL = (() => {
     gear: '<path d="M2 5h8M14 5h2M2 13h2M8 13h8"/><circle cx="12" cy="5" r="2"/><circle cx="6" cy="13" r="2"/>',
     back: '<path d="M11 3L5 9l6 6"/>', ahead: '<path d="M7 3l6 6-6 6"/>', undo: '<path d="M6 3L2.500 6.500 6 10M3 6.500h8a4 4 0 010 8H7"/>', dot: '<circle cx="9" cy="9" r="6.500"/><circle cx="9" cy="9" r="2.500" fill="currentColor"/>',
     gauge: '<path d="M3 14a7 7 0 1112 0M9 11l3-4"/>', disk: '<ellipse cx="9" cy="4.500" rx="6" ry="2.500"/><path d="M3 4.500v9c0 1.400 2.700 2.500 6 2.500s6-1.100 6-2.500v-9M3 9c0 1.400 2.700 2.500 6 2.500S15 10.400 15 9"/>', clock: '<circle cx="9" cy="9" r="7"/><path d="M9 5v4l3 2"/>', plus: '<path d="M9 4v10M4 9h10"/>', minus: '<path d="M4 9h10"/>', close: '<path d="M4 4l10 10M14 4L4 14"/>',
+    folder: '<path d="M2 4h5l2 2h7v9H2z"/>',
     more: '<path d="M4 9h.01M9 9h.01M14 9h.01" stroke-width="2.500"/>'
   };
   const THINGS = { edges: '{n} edge|{n} edges', faces: '{n} face|{n} faces', groups: '{n} group|{n} groups', components: '{n} component|{n} components',
@@ -38,6 +42,8 @@ const BL = (() => {
   const view = { x: 0, y: 0, z: 1 };
   let selected = null;
   let library = null;
+  const picked = new Set();  // ids of the projects ticked on the Projects page
+  let order = 'size', unused = 90;
   let toastTimer;
 
   // --- helpers ---------------------------------------------------------------
@@ -123,7 +129,7 @@ const BL = (() => {
     if (isHead(n.id) && !S.info.drifted) return { ok: false, why: '' };
     if (n.snap) return { ok: true };
     if (S.undoable.includes(n.id)) return { ok: true, why: t('No snapshot was taken here, so this step can only be reached while SketchUp still remembers it.') };
-    return { ok: false, why: n.pruned ? t('The snapshot was removed to stay within your storage limit.') : t('No snapshot was taken for this step.') };
+    return { ok: false, why: n.pruned ? t('The snapshot was deleted to save space.') : t('No snapshot was taken for this step.') };
   }
 
   // --- the map ---------------------------------------------------------------------
@@ -488,11 +494,11 @@ const BL = (() => {
       ['record_invisible', 'Actions with no measurable change', 'For example, when an extension stores data in the model.'],
       ['on_diverge', 'When you go back and do something new', 'Branching keeps the steps you went back from.', [['branch', 'Start a new branch'], ['discard', 'Delete the later steps']]]]],
     ['Snapshots', [
-      ['snapshot_every', 'Take a snapshot every', 'Higher is lighter on big models, but steps in between can only be reached while SketchUp’s own undo still has them.', [1, 25, 1, 'steps']],
-      ['snapshot_delay', 'Wait before taking it', 'Raise this if SketchUp hesitates after each action. Steps you work past before it is taken get no snapshot.', [0, 10, 0.5, 'sec']],
-      ['deep_scan_limit', 'Detailed comparison up to', 'Above this, only totals are compared, so step names are less precise.', [0, 1000000, 10000, 'entities']],
-      ['thumbnails', 'Save a picture of each step', ''],
-      ['thumbnail_width', 'Picture size', '', [[320, 'Small'], [480, 'Medium'], [720, 'Large']]]]],
+      ['snapshot_every', 'Save a snapshot every', '1 saves every step, 5 saves every fifth. Higher numbers use less disk space and time, but you can go back to the steps in between only while SketchUp’s Undo still remembers them.', [1, 25, 1, 'steps']],
+      ['snapshot_delay', 'Snapshot delay', '0 saves right after each action. If SketchUp freezes briefly every time, try 1 or 2 seconds, so it saves when you pause. Steps you continue from sooner get no snapshot or picture.', [0, 10, 0.5, 'sec']],
+      ['deep_scan_limit', 'Exact step names up to', 'To name a step, Branchline checks every edge and face for changes. In models bigger than this it compares only totals, which is faster but makes names less exact.', [0, 1000000, 10000, 'entities']],
+      ['thumbnails', 'Save a picture of each step', 'Shown on the map and in the step details. Pictures take little space compared with snapshots.'],
+      ['thumbnail_width', 'Picture size', 'Larger pictures are sharper when you compare steps. Only new steps are affected.', [[320, 'Small'], [480, 'Medium'], [720, 'Large']]]]],
     ['Going back', [
       ['prefer_undo', 'Use SketchUp’s undo when possible', 'Also brings back scenes and styles. Snapshots only bring back geometry, materials and tags.'],
       ['restore_camera', 'Restore the camera too', ''],
@@ -507,32 +513,61 @@ const BL = (() => {
     ['Storage', [
       ['max_mb', 'Limit per model', 'Oldest snapshots go first. Starred steps, forks and branch ends are kept.', [100, 200000, 100, 'MB']],
       ['max_nodes', 'Steps per model', 'Oldest steps are removed first.', [50, 50000, 50, 'steps']],
-      ['keep_unsaved_days', 'Keep histories of unsaved models', 'So you can recover work after a crash.', [1, 365, 1, 'days']]]]
+      ['keep_unsaved_days', 'Keep histories of unsaved models', 'Until you save a model, its history waits in a temporary folder. This way you can recover work after a crash.', [1, 365, 1, 'days']]]]
   ];
+
+  // Every setting that differs from a new installation: [key, label, spec], in the order of the pages.
+  function changedSettings() {
+    return PAGES.flatMap((p) => p[1]).filter(([key]) => S.settings[key] !== S.defaults[key]).map(([key, label, , spec]) => [key, label, spec]);
+  }
+  // A preset on its own is not a custom profile; anything changed besides it is.
+  function customProfile() {
+    const changes = changedSettings(), base = currentPreset();
+    return changes.some(([key]) => base < 0 || !(key in PRESETS[base][2])) ? { changes, base } : null;
+  }
+  function valueText(v, spec) {
+    if (!spec) return v ? t('On') : t('Off');
+    if (Array.isArray(spec[0])) return t(spec.find((o) => o[0] === v)[1]);
+    return { steps: () => tn(STEPS, v), days: () => tn('{n} day|{n} days', v), entities: () => tn('{n} entity|{n} entities', v),
+      sec: () => t('{n} sec', { n: num(v, 2) }), MB: () => t('{n} MB', { n: num(v) }) }[spec[3]]();
+  }
 
   function control(key, spec) {
     const v = S.settings[key], send = (x) => call('settings', { [key]: x }), id = `set-${key}`;
     if (!spec) return el('input', { type: 'checkbox', class: 'switch', id, checked: v, onchange: (ev) => send(ev.target.checked) });
     if (Array.isArray(spec[0])) return el('select', { id, onchange: (ev) => send(spec[ev.target.selectedIndex][0]) }, spec.map(([val, label]) => el('option', { textContent: t(label), selected: val === v })));
-    const [min, max, step, unit] = spec;
-    return el('span', {}, el('input', { type: 'number', id, min, max, step, value: v, onchange: (ev) => (ev.target.value === '' || Number.isNaN(+ev.target.value) ? drawSettings() : send(+ev.target.value)) }), el('span', { class: 'unit', textContent: t(unit) }));
+    const [min, max, step] = spec, unit = valueText(v, spec).replace(/^[\d\s.,]+/, '');
+    return el('span', {}, el('input', { type: 'number', id, min, max, step, value: v, onchange: (ev) => (ev.target.value === '' || Number.isNaN(+ev.target.value) ? drawSettings() : send(+ev.target.value)) }), el('span', { class: 'unit', textContent: unit }));
   }
 
   let tab = 'Presets';
   function drawSettings() {
     const box = $('settings'), focus = document.activeElement && document.activeElement.id, old = box.querySelector('.page');
     const scroll = old && old.dataset.tab === tab ? old.scrollTop : 0;
-    const tabs = ['Presets', ...PAGES.map((p) => p[0]), 'Saved histories'];
-    const marks = { Presets: 'gauge', Recording: 'dot', Snapshots: 'scene', 'Going back': 'undo', Appearance: 'style', Storage: 'disk', 'Saved histories': 'clock' };
-    const pages = { Presets: presetPage, 'Saved histories': historyPage };
+    const tabs = ['Presets', ...PAGES.map((p) => p[0]), 'Projects'];
+    const marks = { Presets: 'gauge', Recording: 'dot', Snapshots: 'scene', 'Going back': 'undo', Appearance: 'style', Storage: 'disk', Projects: 'folder' };
+    const custom = customProfile();
+    const pages = { Presets: presetPage, Projects: projectPage };
     box.replaceChildren(
       el('div', { class: 'top' }, el('button', { class: 'icon', title: t('Back to history'), 'aria-label': t('Back to history'), onclick: closeSettings }, icon('back')), el('h2', { textContent: t('Settings') }),
         el('button', { id: 'reset', textContent: t('Reset'), onclick: () => ask(t('Reset all settings?'), t('Your histories are not affected.'), [[t('Cancel')], [t('Reset settings'), () => call('settings_reset'), 'primary']]) })),
       el('div', { class: 'cols' },
-        el('div', { class: 'tabs', role: 'tablist', 'aria-label': t('Settings') }, tabs.map((name, i) => el('button', { id: `tab-${i}`, role: 'tab', 'aria-selected': String(name === tab), onclick: () => { tab = name; drawSettings(); } }, icon(marks[name]), t(name)))),
+        el('div', { class: 'tabs', role: 'tablist', 'aria-label': t('Settings') }, tabs.map((name, i) => el('button', { id: `tab-${i}`, role: 'tab', 'aria-selected': String(name === tab), onclick: () => { tab = name; drawSettings(); } }, icon(marks[name]), el('span', {}, t(name), name === 'Presets' && custom && el('small', { textContent: `${t('Custom profile')}: ${num(custom.changes.length)}` }))))),
         el('div', { class: 'page', role: 'tabpanel', 'aria-label': t(tab), 'data-tab': tab }, el('h3', { textContent: t(tab) }), (pages[tab] || settingPage)())));
     box.querySelector('.page').scrollTop = scroll;
     if (focus && $(focus)) $(focus).focus();
+  }
+  const outdated = () => S.version !== VERSION;
+  function askRestart() {
+    ask(t('Restart SketchUp'), t('Branchline was updated to version {version}. Save your model and restart SketchUp to finish the update. Until then, Settings can’t be opened.', { version: VERSION }), [[t('OK'), null, 'primary']]);
+  }
+  function openSettings() {
+    if (!S) return;
+    if (outdated()) { askRestart(); return; }
+    $('settings').hidden = false;
+    // Never leave an empty page behind.
+    try { drawSettings(); } catch (e) { closeSettings(); toast(t('Something went wrong: {reason}', { reason: e.message }), 'error'); return; }
+    call('library');
   }
   function closeSettings() {
     $('settings').hidden = true;
@@ -541,32 +576,86 @@ const BL = (() => {
   }
   const setting = (label, help, ctl, id) => el('div', { class: 'set' }, el('label', { class: 't', htmlFor: id || '' }, label, help ? el('small', { textContent: help }) : ''), ctl);
 
+  function customCard({ changes, base }) {
+    const about = tn('{n} change from the default preset, {name}|{n} changes from the default preset, {name}', changes.length, { name: t('Detailed#preset') });
+    return el('section', { class: 'custom', id: 'custom', 'aria-label': t('Custom profile') },
+      el('div', { class: 'head' }, icon('gear'), el('div', { class: 't' }, el('b', { textContent: t('Custom profile') }), el('span', { textContent: about })), el('span', { class: 'using', textContent: t('In use') })),
+      el('ul', {}, changes.map(([key, label, spec]) => el('li', { 'data-key': key }, el('span', { class: 't', textContent: t(label) }),
+        el('span', { class: 'v' }, el('b', { textContent: valueText(S.settings[key], spec) }), el('small', { textContent: t('Default: {value}', { value: valueText(S.defaults[key], spec) }) }))))),
+      base < 0 && el('p', { textContent: t('Choosing a preset below replaces your recording and snapshot settings and storage limits.') }));
+  }
   function presetPage() {
-    const now = currentPreset();
+    const now = currentPreset(), custom = customProfile();
     const facts = (p) => [p.snapshot_every === 1 ? t('Snapshot of every step') : tn('Snapshot every {n} step|Snapshot every {n} steps', p.snapshot_every), p.thumbnails ? { 320: t('small pictures'), 480: t('medium pictures'), 720: t('large pictures') }[p.thumbnail_width] : t('no pictures'), t('up to {size} per model', { size: size(p.max_mb * 1048576) })].join(', ');
-    return [el('p', { class: 'lead', textContent: now < 0 ? t('You use your own mix of settings. Choosing a preset replaces it.') : t('Choose how much to keep, or fine-tune it on the other pages.') }),
+    return [el('p', { class: 'lead', textContent: t('Choose how much to keep, or fine-tune it on the other pages.') }), custom ? customCard(custom) : '',
       el('div', { class: 'presets', role: 'radiogroup', 'aria-label': t('Presets') }, PRESETS.map(([name, about, p], i) => el('button', { id: `preset-${i}`, role: 'radio', 'aria-checked': String(i === now), onclick: () => call('settings', p) },
         el('span', { class: 'weight', 'aria-hidden': 'true' }, PRESETS.map((_, k) => el('i', { class: k <= i ? 'full' : '' }))),
         el('span', { class: 't' }, el('b', { textContent: t(name) }), el('span', { textContent: t(about) }), el('small', { textContent: facts(p) })),
-        i === now && el('span', { class: 'using', textContent: t('In use') })))),
+        i === now && el('span', { class: 'using', textContent: custom ? t('Base') : t('In use') })))),
       now >= 0 && now < 2 ? el('p', { class: 'why', textContent: t('With this preset, opening groups and actions with no measurable change are not recorded.') }) : ''];
   }
   function settingPage() {
     const rows = PAGES.find((p) => p[0] === tab)[1].map(([key, label, help, spec]) => setting(t(label), help && t(help), control(key, spec), `set-${key}`));
-    if (tab === 'Storage') rows.push(el('div', { class: 'set' }, el('div', { class: 't' }, t('Folder'), el('small', { class: 'path', textContent: S.settings.storage_dir || S.storage })),
-      el('div', { class: 'buttons' }, el('button', { textContent: t('Open'), onclick: () => call('open_folder') }), el('button', { textContent: t('Change…'), onclick: () => call('choose_folder') }))));
+    if (tab === 'Snapshots') rows.unshift(el('p', { class: 'lead', textContent: t('A snapshot is a full copy of your model, saved so you can return to that step later. On the zoomed-out map, filled circles have a snapshot and empty ones don’t. When a model reaches its limit in Storage, its oldest snapshots are deleted.') }));
+    if (tab === 'Storage') rows.unshift(el('p', { class: 'lead', textContent: t('Histories are kept next to the model: house.skp gets a folder named house.branchline with its first change. Keep the two together when you move or copy a model. In cloud folders such as OneDrive, the history is synced too.') }));
     if (tab === 'Appearance') rows.push(el('p', { class: 'why', textContent: t('Branchline {version}. To set shortcuts, open SketchUp’s Preferences, choose Shortcuts and search for Branchline.', { version: S.version }) }));
     return rows;
   }
-  function historyPage() {
+  const PROJECTS = '{n} project|{n} projects';
+  const ORDERS = { size: [(a, b) => b.bytes - a.bytes, 'Largest first'], old: [(a, b) => a.updated - b.updated, 'Longest unused first'], new: [(a, b) => b.updated - a.updated, 'Last used first'], name: [(a, b) => a.title.localeCompare(b.title), 'By name'] };
+  const PERIODS = [[30, '1 month'], [90, '3 months'], [180, '6 months'], [365, '1 year']];
+  const total = (items) => items.reduce((sum, h) => sum + h.bytes, 0);
+
+  function projectPage() {
     if (!library) return el('p', { textContent: t('Loading…') });
-    return library.items.map((h) => {
-      const mine = h.id === library.current, title = titleOf(h.title) || t('Untitled');
-      const facts = [tn(STEPS, h.steps), size(h.bytes), when(h.updated, true), h.path || t('never saved')].join(' · ');
-      return el('div', { class: 'set' }, el('div', { class: 't' }, mine ? t('{name} (open now)', { name: title }) : title, el('small', { class: 'path', textContent: facts })),
-        el('div', { class: 'buttons' }, el('button', { textContent: t('Save latest…'), title: t('Save the latest version as a SketchUp file'), onclick: () => call('library_export', { id: h.id }) }),
-          !mine && el('button', { class: 'danger', textContent: t('Delete'), onclick: () => ask(t('Delete the history of {name}?', { name: title }), t('All its steps and snapshots are deleted. The model file itself is not touched. This can’t be undone.'), [[t('Cancel')], [t('Delete history'), () => call('library_delete', { id: h.id }), 'danger']]) })));
-    });
+    const all = library.items, bySize = [...all].sort(ORDERS.size[0]), sum = total(all);
+    const color = new Map(bySize.map((h, i) => [h.id, i < COLORS.length - 1 ? COLORS[i] : 'slate']));
+    const pick = (items) => { for (const h of items) picked.add(h.id); drawSettings(); };
+    const idle = all.filter((h) => h.id !== library.current && !h.open && Date.now() / 1000 - h.updated > unused * 86400);
+    const lost = all.filter((h) => h.state === 'missing' && !h.open);
+    const suggest = (id, label, items) => el('div', { class: 'set' }, el('div', { class: 't' }, label), el('span', { class: 'unit', textContent: items.length ? `${tn(PROJECTS, items.length)}, ${size(total(items))}` : t('None') }), el('button', { id, disabled: !items.length, textContent: t('Select'), onclick: () => pick(items) }));
+    const choice = (id, label, options, value, fn) => el('select', { id, 'aria-label': label, onchange: (ev) => { fn(options[ev.target.selectedIndex][0]); drawSettings(); } }, options.map(([v, text]) => el('option', { textContent: t(text), selected: v === value })));
+    const facts = [tn(PROJECTS, all.length), library.free ? t('{size} free on {drive}', { size: size(library.free), drive: library.drive }) : null].filter(Boolean).join(' · ');
+    return [
+      el('div', { class: 'usage' }, el('b', { textContent: size(sum) }), el('span', { textContent: facts })),
+      el('div', { class: 'bar', 'aria-hidden': 'true' }, bySize.map((h) => el('i', { style: `flex-grow: ${h.bytes}`, color: color.get(h.id), title: `${titleOf(h.title) || t('Untitled')}: ${size(h.bytes)}` }))),
+      suggest('pick-idle', [t('Not used for'), ' ', choice('unused', t('Not used for'), PERIODS, unused, (v) => { unused = v; })], idle),
+      lost.length ? suggest('pick-lost', t('Model file not found'), lost) : '',
+      el('div', { class: 'sort' }, choice('order', t('Sort'), Object.entries(ORDERS).map(([k, v]) => [k, v[1]]), order, (v) => { order = v; })),
+      el('div', { class: 'projects' }, [...all].sort(ORDERS[order][0]).map((h) => projectCard(h, color.get(h.id)))),
+      picked.size ? pickedBar(all.filter((h) => picked.has(h.id))) : ''];
+  }
+  function projectCard(h, color) {
+    const title = titleOf(h.title) || t('Untitled'), mine = h.id === library.current;
+    const badge = mine || h.open ? t('Open now') : { missing: t('Model file not found'), unsaved: t('Never saved') }[h.state];
+    const none = () => el('div', { class: 'noimg', textContent: t('No picture') });
+    return el('div', { class: `project${picked.has(h.id) ? ' on' : ''}`, color, title: h.path || h.dir || '' },
+      el('label', {}, el('input', { type: 'checkbox', id: `pick-${h.id}`, checked: picked.has(h.id), 'aria-label': title, onchange: (ev) => { if (ev.target.checked) picked.add(h.id); else picked.delete(h.id); drawSettings(); } }),
+        el('div', { class: 'pic' }, h.img ? el('img', { src: h.img, alt: '', draggable: false, onerror: (ev) => ev.target.replaceWith(none()) }) : none(), badge && el('span', { class: `now${h.state === 'missing' ? ' lost' : ''}`, textContent: badge })),
+        el('b', {}, el('i'), title), el('small', { textContent: `${size(h.bytes)} · ${tn(STEPS, h.steps)}` }), el('small', { textContent: when(h.updated, true) })),
+      el('button', { class: 'icon', id: `more-${h.id}`, 'aria-haspopup': 'menu', 'aria-label': t('More for {name}', { name: title }), onclick: (ev) => openMenu(ev.currentTarget, [
+        [t('Open folder'), h.path || t('Shows the history files'), () => call('open_folder', { id: h.id })],
+        [t('Save latest…'), t('Save the latest version as a SketchUp file'), () => call('library_export', { id: h.id })],
+        [t('Slim down…'), t('Delete old snapshots, keep the map'), () => slimDown([h])],
+        ...(mine || h.open ? [] : [[t('Delete…'), t('Delete this history'), () => deleteHistories([h])]])]) }, icon('more')));
+  }
+  function pickedBar(items) {
+    const closed = items.filter((h) => h.id !== library.current && !h.open);
+    return el('div', { class: 'picked' }, el('b', { textContent: t('Selected: {n}, {size}', { n: num(items.length), size: size(total(items)) }) }),
+      el('button', { id: 'pick-none', textContent: t('Clear'), onclick: () => { picked.clear(); drawSettings(); } }),
+      el('button', { id: 'pick-slim', textContent: t('Slim down…'), onclick: () => slimDown(items) }),
+      el('button', { id: 'pick-delete', class: 'danger', disabled: !closed.length, title: closed.length ? '' : t('An open project can’t be deleted.'), textContent: t('Delete…'), onclick: () => deleteHistories(closed, items.length - closed.length) }));
+  }
+  const named = (items, one, many) => (items.length === 1 ? t(one, { name: titleOf(items[0].title) || t('Untitled') }) : tn(many, items.length));
+  function deleteHistories(items, skipped) {
+    ask(named(items, 'Delete the history of {name}?', 'Delete {n} history?|Delete {n} histories?'),
+      `${t('All steps and snapshots are deleted, which frees {size}. Model files are not touched. This can’t be undone.', { size: size(total(items)) })}${skipped ? ` ${t('The open project is skipped.')}` : ''}`,
+      [[t('Cancel')], [t('Delete'), () => call('library_delete', { ids: items.map((h) => h.id) }), 'danger']]);
+  }
+  function slimDown(items) {
+    ask(named(items, 'Slim down the history of {name}?', 'Slim down {n} history?|Slim down {n} histories?'),
+      t('The map, names, notes and pictures stay. Snapshots are deleted, except for the latest step, starred steps, branch ends and points where branches split. You can’t return to the other steps. This can’t be undone.'),
+      [[t('Cancel')], [t('Slim down'), () => call('library_slim', { ids: items.map((h) => h.id) }), 'danger']]);
   }
 
   // --- wiring ------------------------------------------------------------------------------
@@ -603,7 +692,7 @@ const BL = (() => {
   function receive(m) {
     if (m.type === 'idle') { $('busy').hidden = true; return; }
     if (m.type === 'toast') { toast(m.text, m.tone); return; }
-    if (m.type === 'library') { library = m; if (S && !$('settings').hidden) drawSettings(); return; }
+    if (m.type === 'library') { library = m; for (const id of picked) if (!m.items.some((h) => h.id === id)) picked.delete(id); if (S && !$('settings').hidden) drawSettings(); return; }
     if (m.type === 'settings') { S.settings = m.settings; applyLanguage(m); applyLook(); if (!$('settings').hidden) drawSettings(); drawAll(); return; }
     if (m.type !== 'init' && m.type !== 'patch') return;
     const before = S && S.head.node, follow = m.type === 'init' || onScreen(before);
@@ -620,6 +709,7 @@ const BL = (() => {
       view.x = 40;
       view.y = 40;
       show(S.head.node);
+      if (outdated() && !$('dialog').open) askRestart();
     } else if (before !== S.head.node && follow) show(S.head.node);
   }
 
@@ -653,7 +743,7 @@ const BL = (() => {
   $('github').onclick = () => call('github');
   $('back').append(icon('back'));
   $('ahead').append(icon('ahead'));
-  $('open-settings').onclick = () => { if (!S) return; $('settings').hidden = false; drawSettings(); call('library'); };
+  $('open-settings').onclick = openSettings;
   $('record').onclick = () => S && call('record', { on: !S.recording });
   $('back').onclick = () => call('step', { by: -1 });
   $('ahead').onclick = () => call('step', { by: 1 });

@@ -24,6 +24,11 @@ module Branchline
       load_journal
     end
 
+    # The folder was moved; nothing in it changed.
+    def moved_to(dir)
+      @dir = dir
+    end
+
     def empty?
       @nodes.empty?
     end
@@ -179,6 +184,10 @@ module Branchline
       path = File.join(@dir, kind == 'snap' ? 'snapshots' : 'thumbs', filename)
       @sizes["#{kind}/#{filename}"] = File.size?(path) || 0
       update_node(id, kind => filename)
+    end
+
+    def protected_snapshots
+      protected_ids.map { |id| @nodes[id] && @nodes[id]['snap'] }.compact
     end
 
     def bytes

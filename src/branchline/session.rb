@@ -32,9 +32,11 @@ module Branchline
     def close
       return if @closed
       @closed = true
+      settle_home(true)
       write_info
       @store.compact unless @store.empty?
       @library.unlock(@id)
+      @library.delete(@id) if untouched?
     end
 
     # --- called by observers ----------------------------------------------
@@ -65,9 +67,15 @@ module Branchline
       return if @closed || @busy > 0
       flush
       return if @store.empty? || path.to_s.empty?
-      fork_history if @path && !same_file?(@path, path) && File.exist?(@path)
+      if @path && !same_file?(@path, path) && @settled
+        File.exist?(@path) ? fork_history(path) : @library.follow(@id, path)
+        relocated
+      end
       @path = path
-      @library.bind(path, @model.guid, @id, @store.head['node'])
+      @guid = @model.guid
+      @on_disk = @store.head['node']
+      settle_home(true)
+      @library.bind(@path, @guid, @id, @on_disk) if @settled
       write_info
     end
 
@@ -90,6 +98,7 @@ module Branchline
       settle_navigation(from, now) if @pos != from
       record(now, opened) if commits > 0
       @current = now
+      settle_home if commits > 0
       changed
     end
 
@@ -194,12 +203,14 @@ module Branchline
 
     def open_store
       @path = @model.path.to_s.empty? ? nil : @model.path
-      found, @saved_head = @library.find(@path, @model.guid)
+      @guid = @model.guid
+      found, @saved_head = @library.find(@path, @guid)
       if found
         @id = @library.lock(found) ? found : @library.fork(found)
       else
         @id = @library.create
       end
+      @settled = @library.placed?(@id)
       @store = Store.new(@library.dir(@id))
     end
 
@@ -217,8 +228,35 @@ module Branchline
         add_step(now, 'Edited outside this history', 'external') unless match
       end
       restart_stack(@store.head['node'])
+      @on_disk = @store.head['node']
       @current = now
       write_info
+    end
+
+    # A new history waits in the plugin's own folder and moves next to the model with the first
+    # change. So models that are only looked at don't get a folder. When it can't be placed there,
+    # it stays temporary; every save tries again.
+    def settle_home(again = false)
+      return if @settled || @path.nil? || untouched? || (@refused && !again)
+      if @library.move_beside(@id, @path)
+        @settled = true
+        relocated
+        @library.bind(@path, @guid, @id, @on_disk)
+      else
+        Branchline.toast(Branchline.t('Could not use the folder {folder} next to the model. This history is temporary and won’t be there when you open the model again.', folder: File.basename(@library.beside(@path))), 'error') unless @refused
+        @refused = true
+      end
+    end
+
+    def relocated
+      @store.moved_to(@library.dir(@id))
+      @on_change.call(self, true) if @on_change && !@closed
+    end
+
+    # Nothing was done in this model, so its history has nothing to offer.
+    def untouched?
+      node = @store.head_node
+      !@settled && @store.nodes.length == 1 && node && !node['star'] && node['note'].to_s.empty?
     end
 
     # --- steps -------------------------------------------------------------
@@ -474,10 +512,13 @@ module Branchline
       'Geometry restored. Scenes were different at this step and were left as they are.'
     end
 
-    def fork_history
-      copy = @library.fork(@id)
+    # 'Save as': the new file gets its own copy and the original keeps its history.
+    def fork_history(path)
       @store.compact
+      copy = @library.fork(@id, path, @store.protected_snapshots)
       @library.unlock(@id)
+      @settled = @library.placed?(copy)
+      @refused = false
       @id = copy
       @store = Store.new(@library.dir(copy))
     end
@@ -492,7 +533,7 @@ module Branchline
     end
 
     def write_info
-      @library.write_info(@id, 'title' => title, 'steps' => @store.nodes.length)
+      @library.write_info(@id, 'title' => title, 'steps' => @store.nodes.length, 'used' => Time.now.to_i)
     end
 
     # --- plumbing ----------------------------------------------------------

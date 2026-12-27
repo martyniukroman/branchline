@@ -131,6 +131,18 @@ footer { display: flex; align-items: center; gap: 2px; border-top: 1px solid var
 .page > * { max-width: 640px; }
 .page h3 { font-size: 16px; font-weight: 650; margin-bottom: 6px; }
 .page > .why { margin-top: 14px; }
+.tabs small { display: block; color: var(--accent); font-size: 12px; font-weight: 600; }
+.custom { margin-top: 12px; border: 1px solid var(--accent); box-shadow: inset 0 0 0 1px var(--accent); border-radius: 8px; background: var(--pick); padding: 12px 14px; }
+.custom .head { display: flex; align-items: center; gap: 16px; }
+.custom .head .i { color: var(--accent); flex: none; margin: 0 5px; }
+.custom .head .t { flex: 1; }
+.custom .head b { display: block; font-size: 14px; font-weight: 650; }
+.custom ul { list-style: none; margin: 10px 0 0; padding: 0; }
+.custom li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid var(--line); }
+.custom .v { text-align: right; overflow-wrap: anywhere; }
+.custom .v b { font-weight: 650; }
+.custom .v small { display: block; color: var(--soft); font-size: 12px; }
+.custom p { color: var(--soft); font-size: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
 .presets { display: grid; gap: 8px; margin-top: 12px; }
 .presets button { display: flex; align-items: center; gap: 16px; text-align: left; padding: 11px 14px; border-radius: 8px; }
 .presets .t { flex: 1; }
@@ -146,7 +158,31 @@ footer { display: flex; align-items: center; gap: 2px; border-top: 1px solid var
 .set .t { flex: 1; }
 .set small { display: block; color: var(--soft); font-size: 12px; }
 .set input[type=number] { width: 88px; text-align: right; }
-.set .unit { color: var(--soft); margin-left: 6px; }
+.set .unit { display: inline-block; min-width: 58px; color: var(--soft); margin-left: 6px; }
+.page[data-tab=Projects] > * { max-width: 980px; }
+.usage { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.usage b { font-size: 22px; font-weight: 650; }
+.usage span { color: var(--soft); }
+.bar { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; background: var(--panel); margin: 8px 0 6px; }
+.bar i { background: var(--c); min-width: 3px; flex-basis: 0; }
+.sort { display: flex; justify-content: flex-end; margin: 12px 0 10px; }
+.projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; }
+.project { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+.project:hover { background: var(--hover); }
+.project.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--pick); }
+.project label { display: block; padding-bottom: 10px; cursor: pointer; }
+.project input { position: absolute; z-index: 1; top: 8px; left: 8px; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.project .pic { position: relative; aspect-ratio: 8 / 5; background: var(--panel); margin-bottom: 8px; }
+.project .pic img, .project .noimg { width: 100%; height: 100%; object-fit: cover; display: block; }
+.project .noimg { display: grid; place-items: center; color: var(--soft); font-size: 12px; }
+.project .now { position: absolute; left: 6px; bottom: 6px; background: var(--ink); color: var(--bg); border-radius: 4px; padding: 1px 7px; font-size: 12px; font-weight: 600; }
+.project .lost { background: var(--amber); color: #1a1d20; }
+.project b { display: block; font-weight: 650; padding: 0 38px 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project b i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: var(--c); margin-right: 7px; }
+.project small { display: block; color: var(--soft); font-size: 12px; padding: 0 10px; }
+.project > button { position: absolute; right: 4px; bottom: 34px; }
+.picked { position: sticky; z-index: 2; bottom: -24px; margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 4px 16px var(--shade); }
+.picked b { flex: 1; font-weight: 650; }
 .set .path { overflow-wrap: anywhere; user-select: text; }
 .switch { appearance: none; width: 38px; height: 22px; min-height: 0; border-radius: 11px; background: var(--slate); border: 0; padding: 0; position: relative; cursor: pointer; flex: none; transition: background .15s; }
 .switch::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: #fff; left: 3px; top: 3px; transition: left .15s; }

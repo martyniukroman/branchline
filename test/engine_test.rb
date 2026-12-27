@@ -31,7 +31,10 @@ module Branchline
   def self.log(p, w = nil); $noise << "#{w} #{p.is_a?(Exception) ? "#{p.message} #{p.backtrace.first(3)}" : p}"; nil; end
 end
 
+# Tests don't depend on each other, so run.js can spread them over several processes.
+$count = -1
 def test(name)
+  return unless ($count += 1) % PARTS == PART
   $noise.clear
   yield
   puts "ok    #{name}"
@@ -225,7 +228,116 @@ end
 test('a history open in another window is copied, not shared') do
   fresh; draw(0); model.save('/work/two.skp'); UI.tick; id = s.id; ents = model.freeze_state
   B.app.detach(model); other = File.open("#{B.app.library.dir(id)}/lock", 'a'); other.flock(6)
-  fresh('/work/two.skp') { |m| m.thaw(ents) }; yes s.id != id; eq 2, s.store.nodes.length; other.close
+  fresh('/work/two.skp') { |m| m.thaw(ents) }; yes s.id != id; eq 2, s.store.nodes.length
+  # The folder next to the model belongs to the other window, so this copy is temporary...
+  Sketchup.status_text = ''; draw(30); yes s.store.dir.include?('/unsaved/'); yes Sketchup.status_text.include?('two.branchline'), Sketchup.status_text
+  model.save('/work/two.skp'); UI.tick; yes s.store.dir.include?('/unsaved/'); eq 2, B::Store.new('/work/two.branchline').nodes.length
+  # ...until it is saved as a file of its own.
+  model.save('/work/two b.skp'); UI.tick; eq '/work/two b.branchline', s.store.dir; eq 3, s.store.nodes.length; yes go(1)[:ok]; other.close
+end
+
+def reopen(path, ents, guid = nil); fresh(path) { |m| m.thaw(ents); m.guid = guid if guid }; end
+def snaps(dir); Dir.children("#{dir}/snapshots").sort; end
+
+test('a history lives next to its model, but only once something changed') do
+  FileUtils.mkdir_p('/work/Мої [шафи]'); File.write('/work/Мої [шафи]/шафа 1.skp', 'x'); home = '/work/Мої [шафи]/шафа 1.branchline'
+  before = B.app.library.list.length
+  fresh('/work/Мої [шафи]/шафа 1.skp'); yes !File.exist?(home), 'only opened'; id = s.id
+  fresh; yes B.app.library.list.none? { |h| h['id'] == id }, 'nothing left behind'; eq before, B.app.library.list.length - 1
+  fresh('/work/Мої [шафи]/шафа 1.skp'); draw(0); eq home, s.store.dir; eq %w[1.skp 2.skp], snaps(home); id = s.id
+  want = Marshal.dump(picture); draw(30); yes go(2)[:ok]; eq want, Marshal.dump(picture); yes !File.exist?("#{B::Library.default_home}/unsaved/#{id}")
+  fresh('/work/Мої [шафи]/шафа 1.skp'); eq id, s.id, 'found without having been saved'; eq home, s.store.dir
+  # Only a starred first step is worth keeping as well.
+  File.write('/work/star.skp', 'x'); fresh('/work/star.skp'); s.store.update_node(1, 'star' => true); ents = model.freeze_state; id = s.id; fresh
+  yes File.exist?('/work/star.branchline'); reopen('/work/star.skp', ents); eq id, s.id
+end
+
+test('an unsaved model moves its history on the first save') do
+  fresh; draw(0); draw(20); yes s.store.dir.include?('/unsaved/'); model.save('/work/first.skp'); UI.tick
+  eq '/work/first.branchline', s.store.dir; draw(40); eq %w[1.skp 2.skp 3.skp 4.skp], snaps(s.store.dir); yes go(1)[:ok]
+end
+
+test('renaming, moving and copying a model keeps the right history') do
+  fresh; draw(0); model.save('/work/r1.skp'); UI.tick; id = s.id; g = model.guid; ents = model.freeze_state
+  fresh; File.rename('/work/r1.skp', '/work/r2.skp'); reopen('/work/r2.skp', ents, g)
+  eq id, s.id; eq '/work/r2.branchline', s.store.dir; yes !File.exist?('/work/r1.branchline')
+  # Both moved by hand to another folder
+  fresh; FileUtils.mkdir_p('/work/new'); File.rename('/work/r2.skp', '/work/new/r2.skp'); File.rename('/work/r2.branchline', '/work/new/r2.branchline')
+  reopen('/work/new/r2.skp', ents, 'other guid'); eq id, s.id; eq 2, s.store.nodes.length; eq 2, head['id']
+  # Both copied: two separate histories from here on
+  fresh; FileUtils.mkdir_p('/work/copy'); FileUtils.cp('/work/new/r2.skp', '/work/copy/r2.skp'); FileUtils.cp_r('/work/new/r2.branchline', '/work/copy/r2.branchline') rescue JS.global.fsCopy('/work/new/r2.branchline', '/work/copy/r2.branchline')
+  reopen('/work/copy/r2.skp', ents, g); yes s.id != id; draw(70); eq '/work/copy/r2.branchline', s.store.dir
+  reopen('/work/new/r2.skp', ents, g); eq id, s.id; eq 2, s.store.nodes.length
+end
+
+test('another computer recognises a history that came with its model') do
+  fresh; draw(0); model.save('/work/pc.skp'); UI.tick; id = s.id; ents = model.freeze_state; draw(20); fresh
+  other = B::Library.new('/work/pc2'); eq [id, 2], other.find('/work/pc.skp', nil); eq 1, other.list.length
+end
+
+test('save as puts the copy next to the new file, on another disk too') do
+  fresh; draw(0); model.save('/work/sa.skp'); UI.tick; first = s.id; 3.times { |i| draw(20 + i) }; model.save('/work/sb.skp'); UI.tick
+  eq '/work/sb.branchline', s.store.dir; eq 5, snaps(s.store.dir).length; eq 5, snaps('/work/sa.branchline').length; yes s.id != first
+  def File.link(*); raise Errno::EXDEV; end
+  s.store.update_node(2, 'star' => true); model.save('/work/sc.skp'); UI.tick
+  eq %w[2.skp 5.skp], snaps(s.store.dir); eq 5, s.store.nodes.length; eq nil, s.store.node(3)['snap']; yes go(2)[:ok]
+  File.singleton_class.send(:remove_method, :link)
+end
+
+test('when the folder next to the model cannot be used, the history is temporary and every save tries again') do
+  File.write('/work/taken.branchline', 'a file'); fresh('/work/taken.skp'); draw(0); yes s.store.dir.include?('/unsaved/'); eq 'a file', File.read('/work/taken.branchline'); yes go(1)[:ok]
+  FileUtils.mkdir_p('/work/mine.branchline'); File.write('/work/mine.branchline/photo.png', 'p'); fresh('/work/mine.skp'); draw(0); yes s.store.dir.include?('/unsaved/'); eq 'p', File.read('/work/mine.branchline/photo.png')
+  id = s.id; Sketchup.status_text = ''; draw(20); eq '', Sketchup.status_text, 'said once'; model.save('/work/mine.skp'); UI.tick; yes s.store.dir.include?('/unsaved/')
+  File.delete('/work/mine.branchline/photo.png'); model.save('/work/mine.skp'); UI.tick; eq '/work/mine.branchline', s.store.dir; ents = model.freeze_state
+  reopen('/work/mine.skp', ents); eq id, s.id; eq 3, s.store.nodes.length
+end
+
+test('moving to another disk copies, checks, then removes; a failed copy loses nothing') do
+  real = File.method(:rename)
+  File.define_singleton_method(:rename) { |a, b| b.to_s.end_with?('.branchline') ? raise(Errno::EXDEV) : real.call(a, b) }
+  fresh; draw(0); id = s.id; model.save('/work/far.skp'); UI.tick
+  eq '/work/far.branchline', s.store.dir; eq %w[1.skp 2.skp], snaps(s.store.dir); yes !File.exist?("#{B::Library.default_home}/unsaved/#{id}"); yes go(1)[:ok]
+  cp = FileUtils.method(:cp); FileUtils.define_singleton_method(:cp) { |a, b, **k| b.to_s.include?('full.branchline') && a.end_with?('2.skp') ? raise(Errno::ENOSPC) : cp.call(a, b, **k) }
+  fresh; draw(0); draw(20); model.save('/work/full.skp'); UI.tick
+  yes s.store.dir.include?('/unsaved/'); eq 3, snaps(s.store.dir).length; yes !File.exist?('/work/full.branchline'); yes go(1)[:ok]; id = s.id; ents = model.freeze_state
+  FileUtils.define_singleton_method(:cp, cp); del = File.method(:delete)
+  File.define_singleton_method(:delete) { |f| f.include?('/unsaved/') && f.end_with?('2.skp') ? raise(Errno::EACCES) : del.call(f) }
+  fresh; draw(0); draw(20); model.save('/work/busy.skp'); UI.tick; File.define_singleton_method(:delete, del)
+  eq '/work/busy.branchline', s.store.dir; eq %w[1.skp 2.skp 3.skp], snaps(s.store.dir), 'original partly deleted, copy whole'; yes go(1)[:ok]
+  File.define_singleton_method(:rename, real); reopen('/work/full.skp', ents); eq id, s.id
+end
+
+test('histories in the old common folder are neither used nor touched') do
+  old = '/work/v1'; id = '20260101-000000-abcdef'; at = "#{old}/histories/#{id}"
+  fresh; draw(0); model.save('/work/old.skp'); UI.tick; g = model.guid; fresh
+  FileUtils.mkdir_p("#{old}/histories"); File.rename('/work/old.branchline', at)
+  File.write("#{old}/links.json", JSON.generate('/work/old.skp' => { 'id' => id, 'guid' => g, 'head' => 2 }))
+  File.write("#{old}/projects.json", JSON.generate(id => { 'path' => '/work/old.skp', 'guid' => g, 'head' => 2, 'dir' => at }))
+  l = B::Library.new(old); eq nil, l.find('/work/old.skp', g); eq nil, l.find('/work/moved.skp', g); eq [], l.list
+  l.sweep(0); yes File.exist?("#{at}/journal.jsonl"); yes File.exist?("#{old}/links.json")
+end
+
+test('deleting removes only our own files') do
+  fresh; draw(0); model.save('/work/del.skp'); UI.tick; id = s.id; lib = B.app.library
+  eq false, lib.delete(id), 'open'; fresh; File.write('/work/del.branchline/my notes.txt', 'n'); File.write('/work/del.branchline/snapshots/keep.skp', 'k')
+  yes lib.delete(id); eq ['my notes.txt', 'snapshots'], Dir.children('/work/del.branchline').sort; eq ['keep.skp'], snaps('/work/del.branchline'); yes File.exist?('/work/del.skp')
+  yes lib.list.none? { |h| h['id'] == id }; ['..', '../x', '', 'nope'].each { |x| eq false, lib.delete(x) }
+  fresh; draw(0); model.save('/work/del2.skp'); UI.tick; id = s.id; fresh; yes lib.delete(id); yes !File.exist?('/work/del2.branchline')
+end
+
+test('slimming keeps the map, pictures and protected steps, and the last used date') do
+  fresh; 5.times { |i| draw(i * 20) }; s.store.update_node(3, 'star' => true); model.save('/work/slim.skp'); UI.tick; id = s.id; lib = B.app.library
+  eq nil, lib.slim(id), 'open here'; ents = model.freeze_state; fresh; lib.write_info(id, 'used' => 1000)
+  freed = lib.slim(id); yes freed > 0; eq %w[3.skp 6.skp], snaps('/work/slim.branchline'); eq 6, Dir.children('/work/slim.branchline/thumbs').length
+  eq [1000, 6], lib.list.find { |h| h['id'] == id }.values_at('updated', 'steps'); eq 0, lib.slim(id)
+  reopen('/work/slim.skp', ents); eq id, s.id; eq 6, head['id']; yes go(3)[:ok]
+end
+
+test('the project list knows missing and never saved models') do
+  fresh; draw(0); model.save('/work/gone.skp'); UI.tick; id = s.id; fresh; draw(0); un = s.id; File.delete('/work/gone.skp')
+  l = B.app.library.list; eq 'missing', l.find { |h| h['id'] == id }['state']; eq 'unsaved', l.find { |h| h['id'] == un }['state']
+  fresh; eq true, B.app.library.list.any? { |h| h['id'] == un }; File.utime(1, 1, *Dir.children("#{B.app.library.dir(un)}/thumbs").map { |f| "#{B.app.library.dir(un)}/thumbs/#{f}" }) rescue nil
+  B.app.library.write_info(un, 'used' => 1000); B.app.library.sweep(14); yes B.app.library.list.none? { |h| h['id'] == un }; yes File.exist?('/work/gone.branchline'), 'never swept'
 end
 
 test('pausing, deleting later steps and spaced snapshots follow the settings') do
@@ -271,7 +383,7 @@ test('the panel handles every action') do
   { 'restore' => { id: 2 }, 'step' => { by: 1 }, 'star' => { id: 2, on: true }, 'note' => { id: 2, text: "</script>\u2028hé" }, 'rename' => { id: 2, label: 'Base' },
     'branch_new' => { id: 2, name: 'Try' }, 'branch_edit' => { id: 2, name: 'Tried', color: 'teal' }, 'branch_switch' => { id: 1 }, 'branch_delete' => { id: 2 },
     'place' => { id: 2 }, 'export' => { id: 2 }, 'settings' => { theme: 'dark', max_mb: -5, nope: 1 }, 'settings_reset' => {}, 'record' => { on: true },
-    'library' => {}, 'library_delete' => { id: '../x' }, 'library_export' => { id: s.id }, 'open_folder' => {} }.each do |a, x|
+    'library' => {}, 'library_delete' => { ids: ['../x'] }, 'library_slim' => { ids: [s.id] }, 'library_export' => { id: s.id }, 'open_folder' => { id: s.id } }.each do |a, x|
     d.sent.clear; d.call(a, x)
     bad = d.sent.select { |m| m['tone'] == 'error' && a != 'library_delete' }
     yes bad.empty?, "#{a}: #{bad} #{$noise.last}"
@@ -290,7 +402,7 @@ test('Ukrainian and English: messages, step names, GitHub button') do
   B.app.step(1); eq 'Це останній крок у цій гілці.', Sketchup.status_text
   eq 'Історія Branchline', B.command('Branchline History', 'panel', 'Show the visual history of this model') {}.tooltip
   B.app.panel.show; d = UI::HtmlDialog.last; d.call('ready'); init = d.sent.find { |m| m['type'] == 'init' }
-  eq 'uk', init['language']; eq 'Налаштування', init['strings']['Settings']
+  eq 'uk', init['language']; eq B::Settings.defaults, init['defaults']; eq 'Налаштування', init['strings']['Settings']
   d.sent.clear; d.call('step', by: 1); eq 'Це останній крок у цій гілці.', d.sent.find { |m| m['type'] == 'toast' }['text']
   d.call('place', id: 2); eq 'Прямокутник (крок 2)', model.placed.name
   d.call('rename', id: 2, label: 'Line'); eq 'Line', B::I18n.step(s.store.node(2))
@@ -304,7 +416,7 @@ test('Ukrainian and English: messages, step names, GitHub button') do
 end
 
 test('settings survive a restart') do
-  B::Settings.update('storage_dir' => "C:/a \"b\"/\\é"); B::Settings.instance_variable_set(:@all, nil); eq "C:/a \"b\"/\\é", B::Settings['storage_dir']
+  B::Settings.update('language' => 'uk', 'max_mb' => 700); B::Settings.instance_variable_set(:@all, nil); eq ['uk', 700], [B::Settings['language'], B::Settings['max_mb']]; B::Settings.reset
 end
 
 test('random use: the model always matches the step it says it is at') do
@@ -327,4 +439,14 @@ test('random use: the model always matches the step it says it is at') do
     eq s.store.nodes.keys.sort, B::Store.new(s.store.dir).nodes.keys.sort
   end
 end
-puts $failed.zero? ? 'ALL PASSED' : "#{$failed} FAILED"
+
+test('an update installed while SketchUp runs is listed, and the running code keeps its own version') do
+  running = B::VERSION
+  before = Sketchup.extensions.size
+  code = File.read('/app/src/branchline.rb', encoding: 'UTF-8').sub(/release = '[^']+'/, "release = '9.9.9'")
+  eval(code, TOPLEVEL_BINDING, '/app/src/branchline.rb')
+  eq before + 1, Sketchup.extensions.size, 'registered again'
+  eq ['Branchline', '9.9.9'], [Sketchup.extensions.last.name, Sketchup.extensions.last.version]
+  eq running, B::VERSION, 'running version'
+end
+puts 'PART DONE'

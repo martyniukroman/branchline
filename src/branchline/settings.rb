@@ -4,7 +4,7 @@ module Branchline
   # Typed, validated preferences. Stored as one JSON string in SketchUp's own preferences.
   module Settings
     SECTION = 'Branchline'.freeze
-    # key => [default, validator]; a validator is a Range (clamped), an Array (allowed values) or :bool / :string
+    # key => [default, validator]; a validator is a Range (clamped), an Array (allowed values) or :bool
     SCHEMA = {
       'recording'         => [true, :bool],
       'record_context'    => [true, :bool],
@@ -21,7 +21,6 @@ module Branchline
       'max_mb'            => [2048, 100..200_000],
       'max_nodes'         => [3000, 50..50_000],
       'keep_unsaved_days' => [14, 1..365],
-      'storage_dir'       => ['', :string],
       'language'          => ['auto', %w[auto en uk]],
       'theme'             => ['auto', %w[auto light dark]],
       'density'           => ['comfortable', %w[comfortable compact]],
@@ -50,8 +49,7 @@ module Branchline
     end
 
     def self.reset
-      keep = all['storage_dir']
-      @all = defaults.merge('storage_dir' => keep)
+      @all = defaults
       save
       all
     end
@@ -60,7 +58,6 @@ module Branchline
       default, rule = SCHEMA.fetch(key)
       case rule
       when :bool   then [true, false].include?(value) ? value : default
-      when :string then value.to_s
       when Array   then rule.include?(value) ? value : default
       when Range
         return default unless value.is_a?(Numeric) && value.to_f.finite?

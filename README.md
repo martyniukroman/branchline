@@ -4,7 +4,7 @@ Branching history for SketchUp 2022 and newer. Every undoable action becomes a s
 
 ## Install
 
-SketchUp > Extensions > Extension Manager > Install Extension > `branchline-1.0.0.rbz`. Then open Extensions > Branchline > Branchline History.
+SketchUp > Extensions > Extension Manager > Install Extension > `branchline-1.1.2.rbz`. Restart SketchUp after an update. Then open Extensions > Branchline > Branchline History.
 
 ## Good to know
 
@@ -14,7 +14,10 @@ SketchUp > Extensions > Extension Manager > Install Extension > `branchline-1.0.
 - Camera moves and selections are not undoable actions, so they are not steps.
 - Each step stores a copy of the model. Big models: pick a lighter preset in Settings > Presets (five, from Lightest to Heaviest; new installations use Detailed).
 - English and Ukrainian. The language follows the system by default; change it in Settings > Appearance. Names you typed are never translated.
-- Histories live in `%LOCALAPPDATA%\Branchline`, outside your model files.
+- Settings > Presets shows a Custom profile as soon as you change any setting, listing each change next to its default.
+- Histories live next to the model: `house.skp` gets a folder `house.branchline` with its first change. Move or copy the two together and the history comes along, also to another computer. Models that are only opened get no folder.
+- Until a model is saved for the first time, its history waits in `%LOCALAPPDATA%\Branchline\unsaved`. It also stays there, temporarily, when the folder next to the model can't be written to. The list of projects is in `%LOCALAPPDATA%\Branchline` too. Histories made with version 1.0.0 are not used any more.
+- Settings > Projects shows every history with its size. Slim down old ones (keeps the map, drops most snapshots) or delete them. Model files are never touched.
 
 ## Map controls
 
@@ -23,6 +26,6 @@ Wheel zooms, drag pans, click opens the details drawer with a before/after slide
 ## Development
 
 - `src/` is the plugin. `node dev/serve.js` shows the panel at http://localhost:4173 with made-up data.
-- `node test/run.js <folder>` runs the engine tests against a simulated SketchUp. The folder needs `npm i @ruby/3.2-wasm-wasi @ruby/wasm-wasi`.
+- `node test/run.js <folder>` runs the engine tests against a simulated SketchUp, in four parallel parts. The folder needs `npm i @ruby/3.2-wasm-wasi @ruby/wasm-wasi`.
 - Languages: English text in the code is the key, translations are in `src/branchline/i18n/uk.json`. `node test/i18n_test.js` lists missing or unused ones. `http://localhost:4173/?lang=uk` shows the panel in Ukrainian.
 - Package: from `src`, `tar -a -c -f ../branchline.zip branchline.rb branchline`, then rename to `.rbz`.

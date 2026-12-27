@@ -73,13 +73,7 @@ module Branchline
     attr_reader :library, :panel
 
     def initialize
-      root = Settings['storage_dir']
-      begin
-        @library = Library.new(root.empty? ? Library.default_root : root)
-      rescue SystemCallError => e
-        Branchline.log(e, 'storage folder')
-        @library = Library.new(Library.default_root)
-      end
+      @library = Library.new(Library.default_home)
       @library.sweep(Settings['keep_unsaved_days'])
       @sessions = {}
       @watcher = ModelWatcher.new(self)
@@ -119,7 +113,7 @@ module Branchline
 
     def attach(model)
       detach(model)
-      @sessions[key(model)] = Session.new(model, @library) { |s| @panel.send_changes if s.equal?(session) }
+      @sessions[key(model)] = Session.new(model, @library) { |s, moved| (moved ? @panel.send_all : @panel.send_changes) if s.equal?(session) }
       model.remove_observer(@watcher)
       model.add_observer(@watcher)
       model.tools.remove_observer(@tools)
@@ -174,7 +168,7 @@ module Branchline
     end
 
     def reset_settings
-      update_settings(Settings.defaults.reject { |k, _| k == 'storage_dir' })
+      update_settings(Settings.defaults)
     end
 
     def step(by)

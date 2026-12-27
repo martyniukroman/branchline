@@ -176,7 +176,7 @@ module Sketchup
     attr_reader(*STATE.map { |s| s.to_s.delete('@').to_sym })
     attr_reader :tools, :active_view, :undos
     def initialize
-      @obs = []; @tools = Tools.new(self); @active_view = View.new; @guid = 'g0'; @path = ''
+      @obs = []; @tools = Tools.new(self); @active_view = View.new; @guid = "new#{($guids = $guids.to_i + 1)}"; @path = ''
       @layers = List.new(self); @layers.push(Layer.new('Layer0'))
       @entities = Entities.new(self); @definitions = DefinitionList.new(self); @materials = List.new(self)
       @pages = List.new(self); @axes = Axes.new(Geom::Transformation.new); @rendering_options = { 'Edge' => 1 }; @shadow_info = {}
@@ -247,13 +247,14 @@ module Sketchup
     def redo; active_model.redo_; end
     def read_default(_s, k, d = nil); (@prefs ||= {}).fetch(k, d); end
     def write_default(_s, k, v); (@prefs ||= {})[k] = v; true; end
-    def register_extension(*); end
+    def register_extension(ext, _load); (@extensions ||= []) << ext; true; end
+    def extensions; @extensions; end
   end
 end
 
 class SketchupExtension
-  attr_accessor :version, :creator, :copyright, :description
-  def initialize(_n, _p); end
+  attr_accessor :name, :version, :creator, :copyright, :description
+  def initialize(name, _p); @name = name; end
 end
 
 module UI

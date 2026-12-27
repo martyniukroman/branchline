@@ -4,7 +4,7 @@ module Branchline
   # The history window. Page -> Ruby: sketchup.call(action, json). Ruby -> page: BL.receive(json).
   class Panel
     ACTIONS = %w[ready restore step star note rename branch_new branch_edit branch_delete branch_switch place export github
-                 settings settings_reset record library library_delete library_export choose_folder open_folder].freeze
+                 settings settings_reset record library library_delete library_slim library_export open_folder].freeze
 
     GITHUB = 'https://github.com/martyniukroman'.freeze
 
@@ -36,8 +36,8 @@ module Branchline
       s = session
       return unless s
       s.store.take_changes
-      push('init', state(s).merge('nodes' => s.store.nodes.values.map { |n| public_node(n) }, 'settings' => Settings.all,
-                                  'language' => I18n.language, 'strings' => I18n.strings, 'version' => VERSION, 'storage' => @app.library.root))
+      push('init', state(s).merge('nodes' => s.store.nodes.values.map { |n| public_node(n) }, 'settings' => Settings.all, 'defaults' => Settings.defaults,
+                                  'language' => I18n.language, 'strings' => I18n.strings, 'version' => VERSION))
     end
 
     def send_changes
@@ -201,35 +201,66 @@ module Branchline
     end
 
     def on_library(_)
-      push('library', 'items' => @app.library.list, 'current' => session.id)
+      items = @app.library.list.map { |h| h['thumb'] ? h.merge('img' => file_url(h['thumb'])) : h }
+      push('library', { 'items' => items, 'current' => session && session.id }.merge(free_space))
     end
 
+    # The page sends ids only; which folders they are is looked up here.
     def on_library_delete(a)
-      @app.library.delete(a['id'].to_s) || error('That history is in use and can’t be deleted.')
+      failed = ids(a).reject { |id| @app.library.delete(id) }
+      error('That history is in use and can’t be deleted.') unless failed.empty?
       on_library(nil)
+    end
+
+    def on_library_slim(a)
+      freed = ids(a).map { |id| session && id == session.id ? slim_current : @app.library.slim(id) }
+      error('That history is in use in another window.') if freed.include?(nil)
+      push('toast', 'text' => Branchline.t('Freed {size}', size: megabytes(freed.compact.sum)), 'tone' => 'info') if freed.any?
+      on_library(nil)
+    end
+
+    def slim_current
+      store = session.store
+      before = store.bytes
+      store.prune(0, store.nodes.length)
+      send_changes
+      before - store.bytes
+    end
+
+    def ids(a)
+      (a['ids'] || []).map(&:to_s)
+    end
+
+    def megabytes(bytes)
+      Branchline.t('{n} MB', n: (bytes / 1_048_576.0).round)
+    end
+
+    # Free space on the disk this model's history is on. Left out when Windows doesn't tell.
+    def free_space
+      return {} unless session && Sketchup.platform == :platform_win && session.store.dir =~ /\A([A-Za-z]:)/
+      drive = Regexp.last_match(1).upcase
+      require 'win32ole'
+      { 'drive' => drive, 'free' => WIN32OLE.new('Scripting.FileSystemObject').GetDrive(drive).AvailableSpace.to_f }
+    rescue LoadError, StandardError => e
+      Branchline.log(e, 'free space')
+      {}
     end
 
     def on_library_export(a)
       item = @app.library.list.find { |h| h['id'] == a['id'] }
       return error('That history no longer exists.') unless item
-      files = Dir.children(File.join(@app.library.dir(item['id']), 'snapshots')).select { |f| f =~ /\A\d+\.skp\z/ }
-      latest = files.max_by(&:to_i)
-      save_as(latest && File.join(@app.library.dir(item['id']), 'snapshots', latest), Branchline.t('{title} - recovered.skp', title: Branchline.t(item['title'])))
-    end
-
-    def on_choose_folder(_)
-      folder = UI.select_directory(title: Branchline.t('Choose where new histories are stored'))
-      return unless folder
-      on_settings('storage_dir' => folder.tr('\\', '/'))
-      push('toast', 'text' => 'New histories go there after you restart SketchUp. Existing ones stay where they are.', 'tone' => 'info')
+      folder = File.join(item['dir'], 'snapshots')
+      latest = File.directory?(folder) && Dir.children(folder).select { |f| f =~ /\A\d+\.skp\z/ }.max_by(&:to_i)
+      save_as(latest && File.join(folder, latest), Branchline.t('{title} - recovered.skp', title: Branchline.t(item['title'])))
     end
 
     def on_github(_)
       UI.openURL(GITHUB)
     end
 
-    def on_open_folder(_)
-      UI.openURL(file_url(@app.library.root))
+    def on_open_folder(a)
+      item = @app.library.list.find { |h| h['id'] == a['id'] }
+      item ? UI.openURL(file_url(item['dir'])) : error('That history no longer exists.')
     end
   end
 end

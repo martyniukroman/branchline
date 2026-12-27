@@ -13,10 +13,13 @@ for (const [title, rows] of table('PAGES', '\n  ];')) {
   used.add(title);
   for (const [, label, help, spec] of rows) {
     [label, help].filter(Boolean).forEach((x) => used.add(x));
-    if (spec) (Array.isArray(spec[0]) ? spec.map((o) => o[1]) : [spec[3]]).filter((x) => /[a-z]/i.test(x) && x !== 'English' && x !== 'Українська').forEach((x) => used.add(x));
+    if (spec) (Array.isArray(spec[0]) ? spec.map((o) => o[1]) : []).filter((x) => /[a-z]/i.test(x) && x !== 'English' && x !== 'Українська').forEach((x) => used.add(x));
   }
 }
-used.add('Presets').add('Saved histories');
+used.add('Presets').add('Projects');
+used.add('{n} project|{n} projects');
+for (const m of js.slice(js.indexOf('const ORDERS'), js.indexOf('const total')).matchAll(/, '([^']+)'\]/g)) used.add(m[1]);
+for (const m of js.matchAll(/named\(items, '([^']+)', '([^']+)'/g)) used.add(m[1]).add(m[2]);
 table('COLORS', '];').forEach((c) => used.add(c));
 all(html.replace(/<svg[\s\S]*?<\/svg>/g, ''), /(?:title|aria-label|placeholder)="([^"]+)"/g);
 all(html.replace(/<title>.*<\/title>/, ''), />([^<>\n]*[A-Za-z][^<>\n]*)<\//g);
@@ -39,5 +42,7 @@ for (const [k, v] of Object.entries(uk)) {
   if (holes(k) !== holes(v)) problems.push(`placeholders differ: ${k}`);
   if (k.includes('|') && v.split('|').length !== 3) problems.push(`needs 3 plural forms: ${k}`);
 }
+const version = (text) => (/(?:VERSION|release) = '([\d.]+)'/.exec(text) || [])[1];
+if (!version(js) || version(js) !== version(fs.readFileSync(path.join(dir, '../branchline.rb'), 'utf8'))) problems.push('VERSION differs between app.js and branchline.rb');
 console.log(problems.length ? problems.join('\n') : `ALL PASSED (${used.size} texts)`);
 process.exitCode = problems.length ? 1 : 0;
