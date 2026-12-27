@@ -1,0 +1,1 @@
+{"version":"0.0.1","configurations":[{"name":"panel","runtimeExecutable":"node","runtimeArgs":["dev/serve.js"],"port":4173}]}
